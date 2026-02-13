@@ -1,0 +1,140 @@
+version: "3.9"
+
+services:
+  etl_upsert:
+    build:
+      context: /home/fits/codigo/Desktop/etl_upsert
+    container_name: etl_upsert
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      ETL_UPSERT_SCAN_PORT: "3001"
+      ETL_UPSERT_BIND_HOST: "0.0.0.0"
+      EXCEL_AUTO_INTERVAL_MS: ${EXCEL_AUTO_INTERVAL_MS:-5000}
+      EXCEL_AUTO_PARALLEL: ${EXCEL_AUTO_PARALLEL:-5}
+      EXCEL_AUTO_MIN_MB: ${EXCEL_AUTO_MIN_MB:-0}
+      EXCEL_AUTO_MODE: ${EXCEL_AUTO_MODE:-continuous}
+      CTX_LIST: ${CTX_LIST:-CAN,CAS}
+      SFTP_HOST: ${SFTP_HOST:-10.4.0.2}
+      SFTP_PORT: ${SFTP_PORT:-22}
+      SFTP_USER: ${SFTP_USER:-fits}
+      SFTP_PASS: ${SFTP_PASS:-fits.2024}
+      LOG_DIR: /var/log/etl_upsert
+      LOG_LEVEL: ${ETL_LOG_LEVEL:-INFO}
+      ENABLE_FILE: "true"
+      ENABLE_CONSOLE: "true"
+      FILE_MONITOR_DATA_DIR: /data/file-monitor
+      SFTP_TIMEOUT_MS: ${SFTP_TIMEOUT_MS:-30000}
+      DB_PARALLEL: ${DB_PARALLEL:-6}
+      DB_CHUNK: ${DB_CHUNK:-200}
+      SCAN_PROCESSING_SCAN_MS: ${SCAN_PROCESSING_SCAN_MS:-60000}
+      SCAN_PROCESSING_NOCHANGE_MS: ${SCAN_PROCESSING_NOCHANGE_MS:-600000}
+    volumes:
+      - /home/fits/etl-data/etl_upsert:/var/log/etl_upsert
+      - /home/fits/file-monitor/data:/data/file-monitor
+
+  etl_analysis:
+    build:
+      context: /home/fits/codigo/Desktop/etl_analysis
+    container_name: etl_analysis
+    restart: unless-stopped
+    ports:
+      - "3002:3002"
+    environment:
+      ETL_ANALYSIS_SCAN_PORT: "3002"
+      ETL_ANALYSIS_BIND_HOST: "0.0.0.0"
+      INTERVAL_MS: ${INTERVAL_MS:-5000}
+      PARALLEL_LIMIT: ${PARALLEL_LIMIT:-5}
+      CTX_LIST: ${CTX_LIST:-CAN,CAS}
+      SFTP_TIMEOUT_MS: ${SFTP_TIMEOUT_MS:-30000}
+      XLSX_STREAM_MIN_MB: ${XLSX_STREAM_MIN_MB:-20}
+      MAX_FAILURES: ${MAX_FAILURES:-3}
+      SFTP_PER_WORKER: ${SFTP_PER_WORKER:-1}
+      SFTP_HOST: ${SFTP_HOST:-10.4.0.2}
+      SFTP_PORT: ${SFTP_PORT:-22}
+      SFTP_USER: ${SFTP_USER:-fits}
+      SFTP_PASS: ${SFTP_PASS:-fits.2024}
+      KNFO_KEEP_META: ${KNFO_KEEP_META:-1}
+
+  etl_consol:
+    build:
+      context: /home/fits/codigo/Desktop/etl_consol
+    container_name: etl_consol
+    restart: unless-stopped
+    ports:
+      - "3003:3003"
+    environment:
+      ETL_CONSOL_SCAN_PORT: "3003"
+      ETL_CONSOL_BIND_HOST: "0.0.0.0"
+      DB_HOST: ${DB_HOST:-10.4.0.190}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:-fits}
+      DB_PASS: ${DB_PASS:-fits.2024}
+      DB_RAW_NAME: ${DB_RAW_NAME:-LEK-RAW-DEV}
+      DB_JOINED_NAME: ${DB_JOINED_NAME:-LEK-JOINED-DEV}
+      DB_TIMELINE_NAME: ${DB_TIMELINE_NAME:-LEK-TIMELINE}
+      DB_CTRL_NAME: ${DB_CTRL_NAME:-LEK-CTRL}
+      DB_MMIM_FACT: ${DB_MMIM_FACT:-LEK-MMIM-FACT}
+      DB_POOL_LIMIT: ${DB_POOL_LIMIT:-6}
+      DB_DISABLE_BINLOG: ${DB_DISABLE_BINLOG:-1}
+      DB_BINLOG_ROW_IMAGE: ${DB_BINLOG_ROW_IMAGE:-}
+    volumes:
+      - /home/fits/codigo/Desktop/etl_consol/tcode-spec.json:/usr/src/app/tcode-spec.json
+
+  ws_analysis:
+    build:
+      context: /home/fits/etl-deploy
+      dockerfile: Dockerfile.ws-client
+    container_name: ws_analysis
+    restart: unless-stopped
+    depends_on:
+      - etl_analysis
+    environment:
+      WS_SERVER_URL: ${WS_SERVER_URL:-ws://10.4.0.2:8765}
+      ETL_ANALYSIS_DIR: /var/log/etl_analysis
+      ETL_ANALYSIS_SCAN_URL: http://etl_analysis:3002/scan
+      BATCH_DELAY: ${WS_ANALYSIS_BATCH_DELAY:-5}
+      LOG_LEVEL: ${WS_LOG_LEVEL:-INFO}
+    volumes:
+      - /home/fits/etl-data/etl_analysis:/var/log/etl_analysis
+      - /home/fits/codigo/Desktop/etl_analysis/cliente_websocket_analysis.py:/app/cliente_websocket_analysis.py:ro
+    command: ["python", "/app/cliente_websocket_analysis.py"]
+
+  ws_upsert:
+    build:
+      context: /home/fits/etl-deploy
+      dockerfile: Dockerfile.ws-client
+    container_name: ws_upsert
+    restart: unless-stopped
+    depends_on:
+      - etl_upsert
+    environment:
+      WS_SERVER_URL: ${WS_SERVER_URL:-ws://10.4.0.2:8765}
+      ETL_UPSERT_DIR: /var/log/etl_upsert
+      ETL_UPSERT_SCAN_URL: http://etl_upsert:3001/scan
+      BATCH_DELAY: ${WS_UPSERT_BATCH_DELAY:-5}
+      LOG_LEVEL: ${WS_LOG_LEVEL:-INFO}
+    volumes:
+      - /home/fits/etl-data/etl_upsert:/var/log/etl_upsert
+      - /home/fits/codigo/Desktop/etl_upsert/cliente_websocket_upsert.py:/app/cliente_websocket_upsert.py:ro
+    command: ["python", "/app/cliente_websocket_upsert.py"]
+
+  ws_consol:
+    build:
+      context: /home/fits/etl-deploy
+      dockerfile: Dockerfile.ws-client
+    container_name: ws_consol
+    restart: unless-stopped
+    depends_on:
+      - etl_consol
+    environment:
+      WS_SERVER_URL: ${WS_SERVER_URL:-ws://10.4.0.2:8765}
+      ETL_CONSOL_DIR: /var/log/etl_consol
+      ETL_CONSOL_SCAN_URL: http://etl_consol:3003/scan
+      BATCH_DELAY: ${WS_CONSOL_BATCH_DELAY:-10}
+      LOG_LEVEL: ${WS_LOG_LEVEL:-INFO}
+    volumes:
+      - /home/fits/etl-data/etl_consol:/var/log/etl_consol
+      - /home/fits/codigo/Desktop/etl_consol/cliente_websocket_consol.py:/app/cliente_websocket_consol.py:ro
+    command: ["python", "/app/cliente_websocket_consol.py"]
